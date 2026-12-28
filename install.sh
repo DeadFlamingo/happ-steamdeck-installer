@@ -174,10 +174,7 @@ install_happ_payload() {
   mkdir -p "${PREFIX}/opt"
   cp -a "${opt_src}" "${PREFIX}/opt/"
 
-  cat > "${BIN_DIR}/happ" <<EOF
-#!/usr/bin/env bash
-exec "${HAPP_BIN}" "\$@"
-EOF
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$HAPP_BIN" > "$BIN_DIR/happ"
   chmod +x "${BIN_DIR}/happ"
   ensure_happ_executables
 }
@@ -286,16 +283,28 @@ find_icon_in_staging() {
   find "${STAGING_DIR}" -type f -path '*/share/icons/*/apps/happ.png' 2>/dev/null | head -n1
 }
 
+desktop_exec() {
+  # GIO looks up the executable before expanding %%, and Exec forbids '='
+  # in its name. In these cases pass the launcher as a script argument.
+  if [[ $BIN_DIR == *[%=]* ]]; then
+    printf 'bash '
+  fi
+  # Quote one Exec argument, then escape backslashes for the desktop entry.
+  printf '%s\n' "${BIN_DIR}/happ" |
+    sed 's/[\\"`$]/\\&/g; s/\\/\\\\/g; s/%/%%/g; s/^/"/; s/$/"/'
+}
+
 write_desktop_entry_fallback() {
   local dest="${APP_DIR}/happ.desktop"
-  local exec_path="${BIN_DIR}/happ"
+  local exec_line
+  exec_line="$(desktop_exec)"
 
   mkdir -p "${APP_DIR}"
   cat > "${dest}" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Happ
-Exec=${exec_path} %f
+Exec=${exec_line} %f
 Icon=happ
 Categories=Network;Utility;
 Terminal=false
@@ -313,11 +322,13 @@ EOF
 install_desktop_entry() {
   local src=$1
   local dest="${APP_DIR}/happ.desktop"
-  local exec_path="${BIN_DIR}/happ"
+  local exec_line
+  # The Exec value is also a sed replacement here.
+  exec_line="$(desktop_exec | sed 's/[\\&|]/\\&/g')"
 
   mkdir -p "${APP_DIR}"
   sed \
-    -e "s|^Exec=.*|Exec=${exec_path}|" \
+    -e "s|^Exec=.*|Exec=${exec_line}|" \
     -e "s|^Icon=.*|Icon=happ|" \
     "${src}" > "${dest}"
 
